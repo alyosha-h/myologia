@@ -39,7 +39,7 @@ export default function Workout() {
 
   const cycleDay = () => {
     const k = st.days.findIndex((d) => d.id === day.id);
-    st.saveSession({ ...session, dayId: st.days[(k + 1) % st.days.length].id });
+    st.saveSession({ ...session, dayId: st.days[(k + 1) % st.days.length].id, at: Date.now() });
   };
 
   if (!all.length) {
@@ -86,9 +86,11 @@ export default function Workout() {
   const allDone = setsDone.every(Boolean);
   const reps = entry.reps ?? L.repMax;
 
-  const write = (e: Entry) => st.saveSession(isCore
-    ? { ...session, core: { ...session.core, [L.id]: e } }
-    : { ...session, entries: { ...session.entries, [L.id]: e } });
+  const write = (entry: Entry) => {
+    const e = { ...entry, at: Date.now() };
+    const s = { ...session, at: session.at ?? e.at }; // the first thing logged settles which day it is
+    st.saveSession(isCore ? { ...s, core: { ...s.core, [L.id]: e } } : { ...s, entries: { ...s.entries, [L.id]: e } });
+  };
   const setWeight = (w: number | null) => write({ ...entry, setsDone, weight: w == null ? null : Math.max(0, w) });
   const setReps = (r: number) => write({ ...entry, setsDone, reps: Math.max(0, Math.min(99, r)) });
   const toggle = (s: number) => {
@@ -115,7 +117,7 @@ export default function Workout() {
   const worked = hasWork(session);
   const advance = () => {
     if (!closes) return setI(idx + 1);
-    if (worked && !session.sealed) { st.saveSession({ ...session, sealed: true }); transitionHint.sealed = true; }
+    if (worked && !session.sealed) { st.saveSession({ ...session, sealed: true, at: Date.now() }); transitionHint.sealed = true; }
     location.hash = '#/week';
   };
   const goLabel = !closes ? `Next: ${all[idx + 1].name}`

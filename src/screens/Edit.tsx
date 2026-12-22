@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { C, DAY_COLOR, MUSCLES, DISC_COLOR, dbStep, perHandOf, saveDbStep, PLATE_IDS, PLATE_SIZES, PLATES, barOf, kindOf, platesOnHand, savePlatesOnHand, palFor, repsOf, schemeOf, slug, type Day, type Lift } from '../data';
+import type { LinkResult } from '../cloud';
 import { useStore } from '../store';
 import { Chip, Nav, NumInput } from '../ui';
 
@@ -147,11 +148,11 @@ function PlatesOnHand() {
 function CloudSync() {
   const st = useStore();
   const [code, setCode] = useState('');
-  const [bad, setBad] = useState(false);
-  const link = async (c?: string) => {
-    setBad(false);
-    const ok = await st.linkCloud(c);
-    if (!ok) setBad(true);
+  const [res, setRes] = useState<LinkResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const link = async (c?: string, create = false) => {
+    setRes(null); setBusy(true);
+    try { setRes(await st.linkCloud(c, create)); } finally { setBusy(false); }
   };
   const statusText = { off: 'off', syncing: 'syncing…', synced: 'synced', offline: 'offline — will retry on the next change' }[st.cloudStatus];
   return (
@@ -177,12 +178,17 @@ function CloudSync() {
           </p>
           <label className="ed-field" style={{ marginTop: 8 }}>
             <span className="mono9">have a code already?</span>
-            <input value={code} placeholder="myologia-…" onChange={(e) => setCode(e.target.value)} autoCapitalize="none" autoCorrect="off" />
+            <input value={code} placeholder="myologia-…" onChange={(e) => { setCode(e.target.value); setRes(null); }} autoCapitalize="none" autoCorrect="off" />
           </label>
-          {bad && <p className="mono10" style={{ color: '#B33' }}>that code doesn&#8217;t parse — 6–64 letters, numbers and dashes.</p>}
+          <div role="status">
+            {res === 'bad' && <p className="mono10" style={{ color: '#B33' }}>that code doesn&#8217;t parse — 6–64 letters, numbers and dashes.</p>}
+            {res === 'offline' && <p className="mono10" style={{ color: '#B33' }}>couldn&#8217;t reach the cloud to look that code up. nothing linked; try again in a bit.</p>}
+            {res === 'missing' && <p className="mono10" style={{ color: '#B33' }}>nothing is saved under that code. check it for typos.</p>}
+          </div>
           <div className="ed-foot" style={{ marginTop: 8 }}>
-            <button type="button" className="mtog" onClick={() => void link(code || undefined)} disabled={!code.trim()}>link this code</button>
-            <button type="button" className="mtog" onClick={() => void link()}>start syncing (new code)</button>
+            <button type="button" className="mtog" onClick={() => void link(code)} disabled={busy || !code.trim()}>{busy ? 'looking…' : 'link this code'}</button>
+            {res === 'missing' && <button type="button" className="mtog" onClick={() => void link(code, true)} disabled={busy}>start a new log under it</button>}
+            <button type="button" className="mtog" onClick={() => void link()} disabled={busy}>start syncing (new code)</button>
           </div>
         </>
       )}

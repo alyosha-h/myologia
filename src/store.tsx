@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { cloudChanged, cloudCode, exportSave, fingerprint, linkCloud as linkCloudSave, migrated, pull as pullCloud, unlinkCloud as unlinkCloudSave, type CloudStatus, type SaveShape } from './cloud';
-import { clear, get, getAll, put, putMany } from './db';
+import { cloudChanged, cloudCode, exportSave, fingerprint, linkCloud as linkCloudSave, migrated, sync, unlinkCloud as unlinkCloudSave, type CloudStatus, type LinkResult } from './cloud';
+import { get, getAll, put, putMany, tx } from './db';
 import { MUSCLES, PROGRAM_VERSION, normLift, snap, stepOf, seedCore, seedProgram, type Core, type Day, type Entry, type Lift, type Session } from './data';
+import { mergeSave, type SaveShape } from './merge';
 
 /* ---------- dates (local, not UTC) ---------- */
 
@@ -29,10 +30,23 @@ export const hasWork = (s: Session) => s.sealed || Object.values(s.entries).some
 export const hasCore = (s: Session | undefined) => !!s && Object.values(s.core ?? {}).some((e) => e.setsDone.some(Boolean));
 export const coreSetsDone = (s: Session, liftId: string) => s.core?.[liftId]?.setsDone.filter(Boolean).length ?? 0;
 
+/** when anything in this session was last touched, ms */
+const lastTouch = (s: Session) =>
+  Math.max(s.at ?? 0, ...[...Object.values(s.entries), ...Object.values(s.core ?? {})].map((e) => e.at ?? 0));
+
+/** a workout that runs past midnight stays on the day it started, until it's been left alone this long */
+const OVERRUN = 3 * 3600_000;
+/** the day being trained: the calendar's, or yesterday's while its session is still going */
+export function trainingDay(now: number, sessions: Record<string, Session>): string {
+  const y = sessions[iso(addDays(new Date(now), -1))];
+  return y && (hasWork(y) || hasCore(y)) && now - lastTouch(y) < OVERRUN ? y.date : iso(new Date(now));
+}
+
 interface Data {
   ready: boolean;
   lifts: Record<string, Lift>;
   days: Day[];
+  daysAt?: number;
   sessions: Record<string, Session>;
   core: Core;
 }
@@ -74,7 +88,7 @@ interface Api extends Data {
   resetProgram: () => Promise<void>;
   cloudStatus: CloudStatus;
   cloudCode: string | null;
-  linkCloud: (code?: string) => Promise<boolean>;
+  linkCloud: (code?: string, create?: boolean) => Promise<LinkResult>;
   unlinkCloud: () => Promise<void>;
   syncNow: () => Promise<void>;
 }
@@ -87,10 +101,11 @@ export function useStore(): Api {
   return v;
 }
 
-function useToday() {
-  const [t, setT] = useState(() => iso(new Date()));
+/** the time, good to the minute */
+function useNow() {
+  const [t, setT] = useState(() => Date.now());
   useEffect(() => {
-    const tick = () => setT(iso(new Date()));
+    const tick = () => setT(Date.now());
     const iv = setInterval(tick, 60_000);
     document.addEventListener('visibilitychange', tick);
     return () => { clearInterval(iv); document.removeEventListener('visibilitychange', tick); };
@@ -102,18 +117,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<Data>({ ready: false, lifts: {}, days: [], sessions: {}, core: { perWeek: 4, lifts: [] } });
   const [cloudStatus, setCloudStatus] = useState<CloudStatus>('off');
   const [cloudCodeState, setCloudCodeState] = useState<string | null>(null);
-  const today = useToday();
+  const now = useNow();
+  const today = useMemo(() => trainingDay(now, data.sessions), [now, data.sessions]);
 
-  const adoptSave = useCallback((s: SaveShape) => {
-    const lifts = s.lifts.map(normLift);
-    const days = [...s.days].sort((a, b) => ((a as Day & { order?: number }).order ?? 0) - ((b as Day & { order?: number }).order ?? 0));
-    setData((d) => ({
-      ready: true,
-      lifts: Object.fromEntries(lifts.map((l) => [l.id, l])),
-      days,
-      sessions: Object.fromEntries(s.sessions.map((x) => [x.id, x])),
-      core: s.core ?? d.core,
-    }));
+  /** a sync changed the save on disk. folded in rather than swapped, so a set ticked while it ran stays ticked */
+  const adoptSave = useCallback((stored: SaveShape) => {
+    setData((d) => {
+      const s = !d.ready ? stored : mergeSave({
+        app: 'myologia', v: 1, program: PROGRAM_VERSION, lifts: Object.values(d.lifts),
+        days: d.days, daysAt: d.daysAt, sessions: Object.values(d.sessions), core: d.core,
+      }, stored).save;
+      return {
+        ready: true,
+        lifts: Object.fromEntries(s.lifts.map(normLift).map((l) => [l.id, l])),
+        days: [...s.days].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
+        daysAt: s.daysAt,
+        sessions: Object.fromEntries(s.sessions.map((x) => [x.id, x])),
+        core: s.core ?? d.core,
+      };
+    });
   }, []);
 
   useEffect(() => {
@@ -130,11 +152,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         days = seed.days;
         const remap: Record<string, string> = { push: 'push-a', pull: 'pull-a', legs: 'legs-a' };
         sessions = sessions.map((s) => (remap[s.dayId] ? { ...s, dayId: remap[s.dayId] } : s));
-        await clear('days');
-        await putMany('days', days);
-        await putMany('lifts', lifts);
-        await putMany('sessions', sessions);
-        await put('meta', { key: 'program', v: PROGRAM_VERSION });
+        await tx(['days', 'lifts', 'sessions', 'meta'], 'readwrite', (s) => {
+          s('days').clear();
+          for (const d of days) s('days').put(d);
+          for (const l of lifts) s('lifts').put(l);
+          for (const x of sessions) s('sessions').put(x);
+          s('meta').put({ key: 'program', v: PROGRAM_VERSION });
+        });
       }
       let core = await get<Core & { key: string }>('meta', 'core');
       if (!core) {
@@ -150,23 +174,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       lifts = lifts.map(normLift);
       days.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+      const daysAt = (await get<{ key: string; at: number }>('meta', 'days'))?.at;
       setData({
         ready: true,
         lifts: Object.fromEntries(lifts.map((l) => [l.id, l])),
         days,
+        daysAt,
         sessions: Object.fromEntries(sessions.map((s) => [s.id, s])),
-        core: { perWeek: core.perWeek, lifts: core.lifts },
+        core: { perWeek: core.perWeek, lifts: core.lifts, ...(core.at ? { at: core.at } : {}) },
       });
       navigator.storage?.persist?.().catch(() => {});
       const code = await cloudCode();
       setCloudCodeState(code);
-      if (code) await pullCloud(adoptSave, setCloudStatus);
+      if (code) await sync(adoptSave, setCloudStatus);
     })();
   }, [adoptSave]);
 
   // coming back to the app: another device may have saved in the meantime
   useEffect(() => {
-    const onVis = () => { if (document.visibilityState === 'visible') void pullCloud(adoptSave, setCloudStatus); };
+    const onVis = () => { if (document.visibilityState === 'visible') void sync(adoptSave, setCloudStatus); };
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
   }, [adoptSave]);
@@ -174,41 +200,53 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const saveSession = useCallback((s: Session) => {
     setData((d) => ({ ...d, sessions: { ...d.sessions, [s.id]: s } }));
     put('sessions', s).catch((e) => console.error('save failed', e));
-    cloudChanged(setCloudStatus);
-  }, []);
+    cloudChanged(adoptSave, setCloudStatus);
+  }, [adoptSave]);
 
-  const saveLift = useCallback((l: Lift) => {
+  const saveLift = useCallback((lift: Lift) => {
+    const l = { ...lift, at: Date.now() };
     setData((d) => ({ ...d, lifts: { ...d.lifts, [l.id]: l } }));
     put('lifts', l).catch((e) => console.error('save failed', e));
-    cloudChanged(setCloudStatus);
-  }, []);
+    cloudChanged(adoptSave, setCloudStatus);
+  }, [adoptSave]);
 
   const saveDays = useCallback((days: Day[]) => {
     const ordered = days.map((d, i) => ({ ...d, order: i }));
-    setData((d) => ({ ...d, days: ordered }));
-    (async () => { await clear('days'); await putMany('days', ordered); })().catch((e) => console.error('save failed', e));
-    cloudChanged(setCloudStatus);
-  }, []);
+    const daysAt = Date.now();
+    setData((d) => ({ ...d, days: ordered, daysAt }));
+    tx(['days', 'meta'], 'readwrite', (s) => {
+      s('days').clear();
+      for (const d of ordered) s('days').put(d);
+      s('meta').put({ key: 'days', at: daysAt });
+    }).catch((e) => console.error('save failed', e));
+    cloudChanged(adoptSave, setCloudStatus);
+  }, [adoptSave]);
 
-  const saveCore = useCallback((c: Core) => {
+  const saveCore = useCallback((core: Core) => {
+    const c = { perWeek: core.perWeek, lifts: core.lifts, at: Date.now() };
     setData((d) => ({ ...d, core: c }));
-    put('meta', { key: 'core', perWeek: c.perWeek, lifts: c.lifts }).catch((e) => console.error('save failed', e));
-    cloudChanged(setCloudStatus);
-  }, []);
+    put('meta', { key: 'core', ...c }).catch((e) => console.error('save failed', e));
+    cloudChanged(adoptSave, setCloudStatus);
+  }, [adoptSave]);
 
   const resetProgram = useCallback(async () => {
-    const seed = seedProgram();
-    await clear('days');
-    await putMany('days', seed.days);
-    await putMany('lifts', seed.lifts);
-    setData((d) => ({ ...d, days: seed.days, lifts: { ...d.lifts, ...Object.fromEntries(seed.lifts.map((l) => [l.id, l])) } }));
-    cloudChanged(setCloudStatus);
-  }, []);
+    const { days, lifts: seeds } = seedProgram();
+    const at = Date.now();
+    const lifts = seeds.map((l) => ({ ...l, at }));
+    await tx(['days', 'lifts', 'meta'], 'readwrite', (s) => {
+      s('days').clear();
+      for (const d of days) s('days').put(d);
+      for (const l of lifts) s('lifts').put(l);
+      s('meta').put({ key: 'days', at });
+    });
+    setData((d) => ({ ...d, days, daysAt: at, lifts: { ...d.lifts, ...Object.fromEntries(lifts.map((l) => [l.id, l])) } }));
+    cloudChanged(adoptSave, setCloudStatus);
+  }, [adoptSave]);
 
-  const linkCloud = useCallback(async (code?: string) => {
-    const c = await linkCloudSave(code, adoptSave, setCloudStatus);
-    if (c) setCloudCodeState(c);
-    return !!c;
+  const linkCloud = useCallback(async (code?: string, create = false) => {
+    const r = await linkCloudSave(code, create, adoptSave, setCloudStatus);
+    if (r === 'ok') setCloudCodeState(await cloudCode());
+    return r;
   }, [adoptSave]);
 
   const unlinkCloud = useCallback(async () => {
@@ -217,7 +255,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const syncNow = useCallback(async () => {
-    await pullCloud(adoptSave, setCloudStatus);
+    await sync(adoptSave, setCloudStatus);
   }, [adoptSave]);
 
   const api = useMemo<Api>(() => {
