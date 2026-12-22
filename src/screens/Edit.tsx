@@ -1,17 +1,17 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { C, DAY_COLOR, MUSCLES, DISC_COLOR, dbStep, perHandOf, saveDbStep, PLATE_IDS, PLATE_SIZES, PLATES, barOf, kindOf, platesOnHand, savePlatesOnHand, palFor, repsOf, schemeOf, slug, type Day, type Lift } from '../data';
 import { useStore } from '../store';
-import { Chip, Nav } from '../ui';
+import { Chip, Nav, NumInput } from '../ui';
 
 const PRIMARY_FOR: Record<string, string> = { Push: 'pec', Pull: 'lat', Legs: 'quad' };
 /** the ab work, edited like a day but kept out of the rotation */
 const CORE = 'core';
 
 /** − value + ; null shows as "—" */
-function Num({ label, value, step, min = 0, max = 999, onChange, nullable = false, unit, base = 0 }: {
+function Num({ label, value, step, min = 0, max = 999, onChange, nullable = false, unit, base = 0, onFocus, onBlur }: {
   label: string; value: number | null; step: number; min?: number; max?: number;
   onChange: (v: number | null) => void; nullable?: boolean; unit?: string;
-  /** what + gives from empty */ base?: number;
+  /** what + gives from empty */ base?: number; onFocus?: () => void; onBlur?: () => void;
 }) {
   const clamp = (v: number) => Math.max(min, Math.min(max, Math.round(v * 100) / 100));
   return (
@@ -20,15 +20,8 @@ function Num({ label, value, step, min = 0, max = 999, onChange, nullable = fals
       <div role="group" aria-label={label} className="stepper sm">
         <button type="button" aria-label={`Less ${label}`}
           onClick={() => onChange(value == null ? null : nullable && value - step < min ? null : clamp(value - step))}>&#8722;</button>
-        <label>
-          <input inputMode="decimal" aria-label={label} value={value ?? ''} placeholder="&#8212;"
-            onFocus={(e) => e.currentTarget.select()}
-            onChange={(e) => {
-              const t = e.target.value.trim();
-              if (t === '') return onChange(nullable ? null : min);
-              const n = Number(t);
-              if (Number.isFinite(n)) onChange(clamp(n));
-            }} />
+        <label onFocus={onFocus} onBlur={onBlur}>
+          <NumInput aria-label={label} value={value} placeholder="&#8212;" min={min} max={max} nullable={nullable} onChange={onChange} />
           {unit && <span className="mono9">{unit}</span>}
         </label>
         <button type="button" aria-label={`More ${label}`} onClick={() => onChange(value == null && base ? base : clamp((value ?? 0) + step))}>+</button>
@@ -41,6 +34,10 @@ function LiftForm({ lift, sharedWith, onSave }: { lift: Lift; sharedWith: string
   const set = (p: Partial<Lift>) => onSave({ ...lift, ...p });
   const prim = lift.hit[0];
   const sec = lift.hit.slice(1);
+  // each end of the rep range pushes the other out of its way. measured from the range as it was when you started
+  // typing, or the "1" on the way to "12" would drag the low end down to 1
+  const typing = useRef<Lift | null>(null);
+  const range = { onFocus: () => { typing.current = lift; }, onBlur: () => { typing.current = null; } };
   return (
     <div className="ed-form">
       <label className="ed-field">
@@ -49,10 +46,10 @@ function LiftForm({ lift, sharedWith, onSave }: { lift: Lift; sharedWith: string
       </label>
       <div className="ed-row">
         <Num label="sets" value={lift.sets} step={1} min={1} max={10} onChange={(v) => set({ sets: v ?? 1 })} />
-        <Num label="reps from" value={lift.repMin} step={1} min={1} max={50}
-          onChange={(v) => set({ repMin: v ?? 1, repMax: Math.max(lift.repMax, v ?? 1) })} />
-        <Num label="to" value={lift.repMax} step={1} min={1} max={50}
-          onChange={(v) => set({ repMax: v ?? 1, repMin: Math.min(lift.repMin, v ?? 1) })} />
+        <Num label="reps from" value={lift.repMin} step={1} min={1} max={50} {...range}
+          onChange={(v) => set({ repMin: v ?? 1, repMax: Math.max((typing.current ?? lift).repMax, v ?? 1) })} />
+        <Num label="to" value={lift.repMax} step={1} min={1} max={50} {...range}
+          onChange={(v) => set({ repMax: v ?? 1, repMin: Math.min((typing.current ?? lift).repMin, v ?? 1) })} />
       </div>
       <div className="ed-row">
         <Num label={perHandOf(lift) ? 'start weight, each' : 'start weight'} value={lift.start} step={perHandOf(lift) ? dbStep() : 2.5} nullable unit="lb" onChange={(v) => set({ start: v })} />

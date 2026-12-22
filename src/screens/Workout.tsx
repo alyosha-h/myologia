@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { C, DAY_COLOR, MUSCLES, PLATES, DISC_COLOR, barOf, perHandOf, snap, stepOf, kindOf, loadFor, platesOnHand, palFor, plateOfLift, posFor, repsOf, schemeOf, type Entry } from '../data';
 import { DOW, coreSetsDone, ddmm, fromIso, hasCore, hasWork, nextAfter, setsDoneIn, useStore, weekStart } from '../store';
-import { AbMeter, Callout, Chip, LetterTile, Nav, PlateLayers, openHint, transitionHint, useSize } from '../ui';
+import { AbMeter, Callout, Chip, LetterTile, Nav, NumInput, PlateLayers, openHint, transitionHint, useSize } from '../ui';
 import type { Tint } from '../ui';
 
 export default function Workout() {
@@ -202,15 +202,8 @@ export default function Workout() {
           <div role="group" aria-label="Weight" className="stepper">
             <button type="button" aria-label="Less weight" onClick={() => w != null && setWeight(snap(w, step, 'up') - step)}>&#8722;</button>
             <label style={{ background: col }}>
-              <input inputMode="decimal" aria-label="Weight in pounds" placeholder={sug.weight != null ? String(sug.weight) : '\u2014'}
-                value={entry.weight ?? ''}
-                onFocus={(e) => e.currentTarget.select()}
-                onChange={(e) => {
-                  const v = e.target.value.trim();
-                  if (v === '') return setWeight(null);
-                  const n = Number(v);
-                  if (Number.isFinite(n)) setWeight(n);
-                }} />
+              <NumInput key={L.id} aria-label="Weight in pounds" placeholder={sug.weight != null ? String(sug.weight) : '\u2014'}
+                value={entry.weight} nullable onChange={setWeight} />
               <span className="mono11">{each ? 'lb ea' : 'lb'}</span>
             </label>
             <button type="button" aria-label="More weight" onClick={() => setWeight(w == null ? (each ? 20 : 45) : snap(w, step, 'down') + step)}>+</button>
