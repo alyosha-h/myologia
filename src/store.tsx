@@ -53,7 +53,7 @@ interface Data {
 
 export interface Suggestion {
   weight: number | null;
-  /** start: first time, from the programme. up: earned an increase. hold: same again. deload: three stalls, −10% */
+  /** start: first time, from the programme. up: earned an increase. hold: same again. deload: three sessions stalled, −10% */
   why: 'start' | 'up' | 'hold' | 'deload' | 'none';
   from: number | null;
 }
@@ -61,6 +61,17 @@ export interface Suggestion {
 /** did this entry earn the next increase: every set done and the last set reached the top of the range */
 export const earned = (l: Lift, e: { setsDone: boolean[]; reps?: number | null }) =>
   e.setsDone.filter(Boolean).length >= l.sets && (e.reps ?? l.repMax) >= l.repMax;
+
+/** how far a session that didn't earn it got: more sets first, then more reps on the last one */
+const reach = (l: Lift, e: Entry) => {
+  const done = e.setsDone.filter(Boolean).length;
+  return done < l.sets ? done : l.sets + (e.reps ?? l.repMax) / 100;
+};
+
+/** three in a row, newest first, at one weight: none earned the increase, and neither of the last two beat the first */
+const stalled = (l: Lift, h: { w: number; e: Entry }[]) =>
+  h.length === 3 && h.every((x) => x.w === h[0].w && !earned(l, x.e))
+  && Math.max(reach(l, h[0].e), reach(l, h[1].e)) <= reach(l, h[2].e);
 
 /** next weight after a session at `w` with entry `e` */
 export const nextAfter = (l: Lift, w: number, e: { setsDone: boolean[]; reps?: number | null }) =>
@@ -328,8 +339,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!hist.length) return l.start != null ? { weight: l.start, why: 'start', from: null } : { weight: null, why: 'none', from: null };
       const { w, e } = hist[0];
       if (earned(l, e) && l.inc > 0) return { weight: snap(w + l.inc, stepOf(l), 'up'), why: 'up', from: w };
-      // three sessions in a row at the same weight without earning it: back off 10%
-      if (hist.length === 3 && l.inc > 0 && hist.every((h) => h.w === w && !earned(l, h.e)))
+      // three sessions at the same weight and not gaining on it: back off 10%
+      if (l.inc > 0 && stalled(l, hist))
         return { weight: snap(w * 0.9, stepOf(l), 'down'), why: 'deload', from: w };
       return { weight: w, why: 'hold', from: w };
     };

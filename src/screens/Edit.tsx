@@ -59,7 +59,7 @@ function LiftForm({ lift, sharedWith, onSave }: { lift: Lift; sharedWith: string
       </div>
       <p className="mono10 ed-rule">
         {lift.inc > 0
-          ? <>all {lift.sets} sets done and {lift.repMax} reps on the last set &#8594; +{lift.inc} lb next time. three misses at one weight &#8594; &#8722;10%.</>
+          ? <>all {lift.sets} sets done and {lift.repMax} reps on the last set &#8594; +{lift.inc} lb next time. three sessions stuck at one weight, no extra reps &#8594; &#8722;10%.</>
           : <>no automatic increase. weight carries over from last time.</>}
         {' '}{perHandOf(lift) ? <>dumbbells: logged per hand; increases round up to the next dumbbell on the rack ({dbStep()} lb apart).</>
           : barOf(lift) != null ? <>plates per side are worked out on a {barOf(lift)} lb bar.</> : <>no bar, so no plate math (bar &#8212; for dumbbells, cables, machines).</>}
