@@ -17,7 +17,7 @@ routes (hash): `#/` home · `#/plate` today's workout · `#/week` survey · `#/m
 - `src/store.tsx` — in-memory state, write-through to idb; rotation, prev weight, weekly volume
 - `src/ui.tsx` — `PlateLayers` (img + multiply mask tints, shared position), chips, rails, page turn, nav
 - `src/screens/*` — Home, Workout, Week, MaskTest
-- `public/sw.js` — offline: precaches shell + plates + masks, cache-first after
+- `src/sw.js` — offline: precaches the whole built app + plates + masks on the first visit, cache-first after. pages are network-first, but an error or 3s of nothing opens the cached one. `vite.config.ts` writes the build's file list into it
 
 ## art direction
 
