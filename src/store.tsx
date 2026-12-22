@@ -13,6 +13,9 @@ export const addDays = (d: Date, n: number) => { const x = new Date(d); x.setDat
 /** monday of d's week */
 export const weekStart = (d: Date) => addDays(new Date(d.getFullYear(), d.getMonth(), d.getDate()), -((d.getDay() + 6) % 7));
 export const ddmm = (d: Date) => `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
+/** `s` if it's a real date before `today` */
+export const pastDate = (s: string | undefined, today: string) =>
+  (s && /^\d{4}-\d\d-\d\d$/.test(s) && iso(fromIso(s)) === s && s < today ? s : null);
 export const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export const isoWeek = (d: Date) => {
   const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
@@ -30,16 +33,12 @@ export const hasWork = (s: Session) => s.sealed || Object.values(s.entries).some
 export const hasCore = (s: Session | undefined) => !!s && Object.values(s.core ?? {}).some((e) => e.setsDone.some(Boolean));
 export const coreSetsDone = (s: Session, liftId: string) => s.core?.[liftId]?.setsDone.filter(Boolean).length ?? 0;
 
-/** when anything in this session was last touched, ms */
-const lastTouch = (s: Session) =>
-  Math.max(s.at ?? 0, ...[...Object.values(s.entries), ...Object.values(s.core ?? {})].map((e) => e.at ?? 0));
-
 /** a workout that runs past midnight stays on the day it started, until it's been left alone this long */
 const OVERRUN = 3 * 3600_000;
 /** the day being trained: the calendar's, or yesterday's while its session is still going */
 export function trainingDay(now: number, sessions: Record<string, Session>): string {
   const y = sessions[iso(addDays(new Date(now), -1))];
-  return y && (hasWork(y) || hasCore(y)) && now - lastTouch(y) < OVERRUN ? y.date : iso(new Date(now));
+  return y && (hasWork(y) || hasCore(y)) && now - (y.live ?? 0) < OVERRUN ? y.date : iso(new Date(now));
 }
 
 interface Data {
@@ -58,23 +57,36 @@ export interface Suggestion {
   from: number | null;
 }
 
-/** did this entry earn the next increase: every set done and the last set reached the top of the range */
-export const earned = (l: Lift, e: { setsDone: boolean[]; reps?: number | null }) =>
-  e.setsDone.filter(Boolean).length >= l.sets && (e.reps ?? l.repMax) >= l.repMax;
+type Logged = Pick<Entry, 'setsDone' | 'reps'>;
+/** the sets asked for when this was logged. changing the lift's set count later doesn't rewrite it */
+export const setsAsked = (l: Lift, e: Logged | undefined) => e?.setsDone.length || l.sets;
+export const allSets = (l: Lift, e: Logged) => e.setsDone.filter(Boolean).length >= setsAsked(l, e);
 
-/** how far a session that didn't earn it got: more sets first, then more reps on the last one */
+/**
+ * reps on the last set, null when they weren't noted. a fixed count (3×5) goes without saying.
+ * older builds filled in the top of the range and only stored a change, so no `reps` at all means the top was on screen
+ */
+export const repsIn = (l: Lift, e: Logged): number | null =>
+  e.reps ?? (e.reps === undefined || l.repMin === l.repMax ? l.repMax : null);
+
+/** did this entry earn the next increase: every set done and the last set reached the top of the range */
+export const earned = (l: Lift, e: Logged) => allSets(l, e) && (repsIn(l, e) ?? 0) >= l.repMax;
+
+/** how far a session that didn't earn it got: more sets first, then more reps on the last one. null when nobody noted the reps */
 const reach = (l: Lift, e: Entry) => {
-  const done = e.setsDone.filter(Boolean).length;
-  return done < l.sets ? done : l.sets + (e.reps ?? l.repMax) / 100;
+  const done = e.setsDone.filter(Boolean).length, reps = repsIn(l, e);
+  return !allSets(l, e) ? done : reps == null ? null : done + reps / 100;
 };
 
 /** three in a row, newest first, at one weight: none earned the increase, and neither of the last two beat the first */
-const stalled = (l: Lift, h: { w: number; e: Entry }[]) =>
-  h.length === 3 && h.every((x) => x.w === h[0].w && !earned(l, x.e))
-  && Math.max(reach(l, h[0].e), reach(l, h[1].e)) <= reach(l, h[2].e);
+const stalled = (l: Lift, h: { w: number; e: Entry }[]) => {
+  if (h.length < 3 || h.some((x) => x.w !== h[0].w || earned(l, x.e))) return false;
+  const [a, b, c] = h.map((x) => reach(l, x.e));
+  return a != null && b != null && c != null && Math.max(a, b) <= c;
+};
 
 /** next weight after a session at `w` with entry `e` */
-export const nextAfter = (l: Lift, w: number, e: { setsDone: boolean[]; reps?: number | null }) =>
+export const nextAfter = (l: Lift, w: number, e: Logged) =>
   earned(l, e) && l.inc > 0 ? snap(w + l.inc, stepOf(l), 'up') : w;
 
 interface Api extends Data {

@@ -122,7 +122,7 @@ export interface Lift {
   at?: number;
 }
 export interface Day { id: string; name: string; title: string; color: string; lifts: string[]; order?: number }
-export interface Entry { weight: number | null; setsDone: boolean[]; /** reps on the last set */ reps?: number | null; /** last touched, ms */ at?: number }
+export interface Entry { weight: number | null; setsDone: boolean[]; /** reps on the last set. null = not noted; see `repsIn` for missing */ reps?: number | null; /** last touched, ms */ at?: number }
 export interface Session {
   id: string; // = date, one session per calendar day
   date: string; // YYYY-MM-DD local
@@ -131,8 +131,10 @@ export interface Session {
   sealed: boolean;
   /** ab work, by liftId. kept out of `entries` so it never counts as a rotation day */
   core?: Record<string, Entry>;
-  /** when the day was picked or sealed, ms. entries carry their own */
+  /** when the day was picked, sealed or cleared, ms. entries carry their own */
   at?: number;
+  /** last touched while it was the day being trained, ms. fixing it later doesn't count */
+  live?: number;
 }
 
 /** ab work: its own lifts and a weekly quota, beside the rotation rather than in it. any ab set ticked counts the day */

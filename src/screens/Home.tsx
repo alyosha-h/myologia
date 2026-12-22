@@ -100,7 +100,8 @@ export default function Home() {
       const k = Math.round((fromIso(date).getTime() - d.getTime()) / 86400000);
       num = plateOfDay(future[k], lifts);
     }
-    return { date, dow: DOW[addDays(mon, i).getDay()].toUpperCase(), num, bg, border, t, fg: t ? C.lime : C.ink, ab: hasCore(s), delay: `${(0.9 + i * 0.07).toFixed(2)}s` };
+    const href = t ? '#/plate' : past ? `#/plate/${date}` : null;
+    return { date, href, name: `${DOW[addDays(mon, i).getDay()]} ${ddmm(addDays(mon, i))}`, worked: !!s && hasWork(s), dow: DOW[addDays(mon, i).getDay()].toUpperCase(), num, bg, border, t, fg: t ? C.lime : C.ink, ab: hasCore(s), delay: `${(0.9 + i * 0.07).toFixed(2)}s` };
   });
   const abWeek = st.coreWeek(mon), abOf = st.core.perWeek;
 
@@ -212,14 +213,16 @@ export default function Home() {
           <h2>// HEBDOMADAL</h2><span className="rule" /><a href="#/week" className="mono11 link44">survey &#8594;</a>
         </div>
         <ol className="strip7">
-          {strip.map((x) => (
-            <li key={x.date} className="rise" style={{ animationDelay: x.delay }}>
-              <span className={x.t ? 'today-pulse' : ''} style={{ background: x.bg, border: x.border, color: x.fg }}>
-                {x.ab && <b className="ab-tag" aria-label="ab work">ab</b>}{x.num}
-              </span>
-              <span className="mono10" style={{ textAlign: 'center' }}>{x.dow}</span>
-            </li>
-          ))}
+          {strip.map((x) => {
+            const look = { className: x.t ? 'today-pulse' : '', style: { background: x.bg, border: x.border, color: x.fg } };
+            const face = <>{x.ab && <b className="ab-tag" aria-label="ab work">ab</b>}{x.num}</>;
+            return (
+              <li key={x.date} className="rise" style={{ animationDelay: x.delay }}>
+                {x.href ? <a href={x.href} aria-label={`${x.name}, ${x.t ? 'today' : x.worked ? `plate ${x.num}` : 'rest'}${x.ab ? ', ab work' : ''}, open`} {...look}>{face}</a> : <span {...look}>{face}</span>}
+                <span className="mono10" style={{ textAlign: 'center' }}>{x.dow}</span>
+              </li>
+            );
+          })}
         </ol>
         {st.core.lifts.length > 0 && (
           <div className="ab-row" aria-label={`Ab work, ${abWeek} of ${abOf} this week`}>

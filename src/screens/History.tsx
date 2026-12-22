@@ -1,8 +1,8 @@
 import { C, MUSCLES, PLATES, perHandOf, plateOfLift, repsOf, schemeOf, type Entry, type Lift } from '../data';
-import { DOW, earned, fromIso, useStore } from '../store';
+import { DOW, allSets, earned, fromIso, repsIn, setsAsked, useStore } from '../store';
 import { Chip, LetterTile, Nav, useSize } from '../ui';
 
-type Outcome = 'earned' | 'hold' | 'short' | 'down' | 'open';
+type Outcome = 'earned' | 'hold' | 'short' | 'down' | 'open' | 'blank';
 
 /** estimated one-rep max from the last set (Epley). only for sets of 15 or fewer, where it means something */
 const e1rm = (w: number, r: number | null) => (r != null && r > 0 && r <= 15 ? Math.round(w * (1 + r / 30) * 2) / 2 : null);
@@ -14,22 +14,24 @@ const OUT: Record<Outcome, { label: string; bg: string }> = {
   short: { label: 'missed', bg: C.yellow },
   down: { label: '↓ lighter', bg: C.coral },
   open: { label: 'partial', bg: 'transparent' },
+  blank: { label: 'reps?', bg: C.white },
 };
 
-interface Row { date: string; dayId: string; e: Entry; w: number | null; done: number; reps: number | null; est: number | null; out: Outcome }
+interface Row { date: string; dayId: string; e: Entry; w: number | null; done: number; of: number; reps: number | null; est: number | null; out: Outcome }
 
 function rows(l: Lift, hist: { date: string; dayId: string; e: Entry }[]): Row[] {
   let prev: number | null = null;
   return hist.map(({ date, dayId, e }) => {
     const done = e.setsDone.filter(Boolean).length;
-    const reps = e.reps ?? (done >= l.sets ? l.repMax : null);
+    const reps = allSets(l, e) ? repsIn(l, e) : e.reps ?? null;
     const w = e.weight;
     const out: Outcome = prev != null && w != null && w < prev ? 'down'
-      : done < l.sets ? 'open'
+      : !allSets(l, e) ? 'open'
+      : reps == null ? 'blank'
       : earned(l, e) ? (l.inc > 0 ? 'earned' : 'hold')
       : 'short';
     if (w != null) prev = w;
-    return { date, dayId, e, w, done, reps, est: w != null && w > 0 ? e1rm(w, reps) : null, out };
+    return { date, dayId, e, w, done, of: setsAsked(l, e), reps, est: w != null && w > 0 ? e1rm(w, reps) : null, out };
   });
 }
 
@@ -89,9 +91,9 @@ function Chart({ data, unit }: { data: Row[]; unit: string }) {
   );
 }
 
-export default function History() {
+export default function History({ path }: { path: string[] }) {
   const st = useStore();
-  const id = decodeURIComponent(location.hash.split('/')[2] ?? '');
+  const id = decodeURIComponent(path[1] ?? '');
   const l = st.lifts[id];
 
   if (!l) {
@@ -172,20 +174,20 @@ export default function History() {
       <div className="sec-h" style={{ margin: '20px 0 6px' }}>
         <h2>// SESSIONS</h2><span className="rule" /><Chip>{data.length ? `${data.length} on record` : 'none yet'}</Chip>
       </div>
-      {data.length === 0 && <p className="mono10">nothing logged for this lift yet.</p>}
+      <p className="mono10" style={{ margin: 0 }}>{data.length === 0 ? 'nothing logged for this lift yet.' : 'tap a session to fix it.'}</p>
       <ol className="h-rows">
         {[...data].reverse().map((r) => {
           const o = OUT[r.out];
           return (
-            <li key={r.date}>
+            <li key={r.date}><a href={`#/plate/${r.date}/${encodeURIComponent(id)}`}>
               <span className="mono10 h-date">{short(r.date)}<br /><span style={{ color: '#4A3A60' }}>{dayName(r.dayId)}</span></span>
               <span className="h-w">{r.w != null ? fmt(r.w) : '—'}<span className="mono9"> {r.w != null ? unit : ''}</span></span>
               <span className="mono10 h-sets">
-                {r.done}/{l.sets} sets
-                <br />{r.reps != null && r.done >= l.sets ? `last ${r.reps}` : repsOf(l)}
+                {r.done}/{r.of} sets
+                <br />{r.reps != null && r.done >= r.of ? `last ${r.reps}` : repsOf(l)}
               </span>
               <span className="mono9 h-out" style={{ background: o.bg, border: o.bg === 'transparent' ? `1px dashed ${C.ink}` : undefined }}>{o.label}</span>
-            </li>
+            </a></li>
           );
         })}
       </ol>

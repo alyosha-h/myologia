@@ -8,7 +8,7 @@ npm run dev        # http://<lan-ip>:5173 — open on the phone on the same wifi
 npm run build      # dist/ — static, deploy anywhere (cloudflare pages / vercel / netlify)
 ```
 
-routes (hash): `#/` home · `#/plate` today's workout · `#/week` survey · `#/masks` mask debug
+routes (hash): `#/` home · `#/plate` today's workout (`#/plate/2026-12-15` a past one, `/deadlift` on the end for one lift) · `#/week` survey (`#/week/2026-12-15`) · `#/edit` lifts · `#/lift/deadlift` history · `#/masks` mask debug
 
 ## shape
 
@@ -39,6 +39,8 @@ pastel print-ware over an 1851 atlas. the rules:
 - weight: blank → first `+` gives last session's weight (or 45) → +5; the number is also typeable. ticking a set with no weight carries last session's weight
 - two devices: sessions merge lift by lift, and where both changed the same thing the later edit wins (`at`). it only asks when two programmes differ and there's no telling which is newer
 - a typed sync code has to exist already; starting a new log under it is a separate button
+- reps on the last set start blank. blank never earns an increase and never counts toward a deload; a fixed count (3×5) is taken as read
+- past days open on the same plate screen from the week, the home strip or a lift's history, to fix or fill in. they show whatever was logged, even lifts since dropped from the day, with the set counts of the time. a fix re-dates nothing: rotation and suggestions just follow from the corrected log
 - deload: three sessions at one weight with no gain (more sets, or more reps on the last) → −10%. adding reps under the top of the range is progress, so it holds
 - "seal the plate" marks the session sealed and opens the week
 - ab work is a weekly quota (default 4×, set under Lifts → `Abs ×4`), not a rotation day. its lifts ride after every day's lifts on the plate (dotted `Ab` tabs) and log to `session.core`, so an ab-only rest day never advances push → pull → legs. any ab set ticked counts the day; weeks run mon–sun
@@ -47,4 +49,4 @@ pastel print-ware over an 1851 atlas. the rules:
 
 ## not yet
 
-rest timer, PR flags, editing days/lifts (model supports it, no ui), export/backup
+rest timer, PR flags, export/backup
