@@ -118,9 +118,11 @@ export interface Lift {
   hit: string[]; // muscle keys, primary first
   /** legacy, pre-v2 lifts only */
   scheme?: string;
+  /** last edited, ms. the later edit wins when two devices sync (merge.ts) */
+  at?: number;
 }
 export interface Day { id: string; name: string; title: string; color: string; lifts: string[]; order?: number }
-export interface Entry { weight: number | null; setsDone: boolean[]; /** reps on the last set */ reps?: number | null }
+export interface Entry { weight: number | null; setsDone: boolean[]; /** reps on the last set */ reps?: number | null; /** last touched, ms */ at?: number }
 export interface Session {
   id: string; // = date, one session per calendar day
   date: string; // YYYY-MM-DD local
@@ -129,10 +131,12 @@ export interface Session {
   sealed: boolean;
   /** ab work, by liftId. kept out of `entries` so it never counts as a rotation day */
   core?: Record<string, Entry>;
+  /** when the day was picked or sealed, ms. entries carry their own */
+  at?: number;
 }
 
 /** ab work: its own lifts and a weekly quota, beside the rotation rather than in it. any ab set ticked counts the day */
-export interface Core { perWeek: number; lifts: string[] }
+export interface Core { perWeek: number; lifts: string[]; /** last edited, ms */ at?: number }
 
 export const repsOf = (l: Lift) => (l.repMin === l.repMax ? String(l.repMax) : `${l.repMin}–${l.repMax}`);
 export const schemeOf = (l: Lift) => `${l.sets}×${repsOf(l)}`;

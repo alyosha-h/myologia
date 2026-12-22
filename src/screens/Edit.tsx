@@ -1,17 +1,18 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { C, DAY_COLOR, MUSCLES, DISC_COLOR, dbStep, perHandOf, saveDbStep, PLATE_IDS, PLATE_SIZES, PLATES, barOf, kindOf, platesOnHand, savePlatesOnHand, palFor, repsOf, schemeOf, slug, type Day, type Lift } from '../data';
+import type { LinkResult } from '../cloud';
 import { useStore } from '../store';
-import { Chip, Nav } from '../ui';
+import { Chip, Nav, NumInput } from '../ui';
 
 const PRIMARY_FOR: Record<string, string> = { Push: 'pec', Pull: 'lat', Legs: 'quad' };
 /** the ab work, edited like a day but kept out of the rotation */
 const CORE = 'core';
 
 /** − value + ; null shows as "—" */
-function Num({ label, value, step, min = 0, max = 999, onChange, nullable = false, unit, base = 0 }: {
+function Num({ label, value, step, min = 0, max = 999, onChange, nullable = false, unit, base = 0, onFocus, onBlur }: {
   label: string; value: number | null; step: number; min?: number; max?: number;
   onChange: (v: number | null) => void; nullable?: boolean; unit?: string;
-  /** what + gives from empty */ base?: number;
+  /** what + gives from empty */ base?: number; onFocus?: () => void; onBlur?: () => void;
 }) {
   const clamp = (v: number) => Math.max(min, Math.min(max, Math.round(v * 100) / 100));
   return (
@@ -20,15 +21,8 @@ function Num({ label, value, step, min = 0, max = 999, onChange, nullable = fals
       <div role="group" aria-label={label} className="stepper sm">
         <button type="button" aria-label={`Less ${label}`}
           onClick={() => onChange(value == null ? null : nullable && value - step < min ? null : clamp(value - step))}>&#8722;</button>
-        <label>
-          <input inputMode="decimal" aria-label={label} value={value ?? ''} placeholder="&#8212;"
-            onFocus={(e) => e.currentTarget.select()}
-            onChange={(e) => {
-              const t = e.target.value.trim();
-              if (t === '') return onChange(nullable ? null : min);
-              const n = Number(t);
-              if (Number.isFinite(n)) onChange(clamp(n));
-            }} />
+        <label onFocus={onFocus} onBlur={onBlur}>
+          <NumInput aria-label={label} value={value} placeholder="&#8212;" min={min} max={max} nullable={nullable} onChange={onChange} />
           {unit && <span className="mono9">{unit}</span>}
         </label>
         <button type="button" aria-label={`More ${label}`} onClick={() => onChange(value == null && base ? base : clamp((value ?? 0) + step))}>+</button>
@@ -41,6 +35,10 @@ function LiftForm({ lift, sharedWith, onSave }: { lift: Lift; sharedWith: string
   const set = (p: Partial<Lift>) => onSave({ ...lift, ...p });
   const prim = lift.hit[0];
   const sec = lift.hit.slice(1);
+  // each end of the rep range pushes the other out of its way. measured from the range as it was when you started
+  // typing, or the "1" on the way to "12" would drag the low end down to 1
+  const typing = useRef<Lift | null>(null);
+  const range = { onFocus: () => { typing.current = lift; }, onBlur: () => { typing.current = null; } };
   return (
     <div className="ed-form">
       <label className="ed-field">
@@ -49,10 +47,10 @@ function LiftForm({ lift, sharedWith, onSave }: { lift: Lift; sharedWith: string
       </label>
       <div className="ed-row">
         <Num label="sets" value={lift.sets} step={1} min={1} max={10} onChange={(v) => set({ sets: v ?? 1 })} />
-        <Num label="reps from" value={lift.repMin} step={1} min={1} max={50}
-          onChange={(v) => set({ repMin: v ?? 1, repMax: Math.max(lift.repMax, v ?? 1) })} />
-        <Num label="to" value={lift.repMax} step={1} min={1} max={50}
-          onChange={(v) => set({ repMax: v ?? 1, repMin: Math.min(lift.repMin, v ?? 1) })} />
+        <Num label="reps from" value={lift.repMin} step={1} min={1} max={50} {...range}
+          onChange={(v) => set({ repMin: v ?? 1, repMax: Math.max((typing.current ?? lift).repMax, v ?? 1) })} />
+        <Num label="to" value={lift.repMax} step={1} min={1} max={50} {...range}
+          onChange={(v) => set({ repMax: v ?? 1, repMin: Math.min((typing.current ?? lift).repMin, v ?? 1) })} />
       </div>
       <div className="ed-row">
         <Num label={perHandOf(lift) ? 'start weight, each' : 'start weight'} value={lift.start} step={perHandOf(lift) ? dbStep() : 2.5} nullable unit="lb" onChange={(v) => set({ start: v })} />
@@ -61,7 +59,7 @@ function LiftForm({ lift, sharedWith, onSave }: { lift: Lift; sharedWith: string
       </div>
       <p className="mono10 ed-rule">
         {lift.inc > 0
-          ? <>all {lift.sets} sets done and {lift.repMax} reps on the last set &#8594; +{lift.inc} lb next time. three misses at one weight &#8594; &#8722;10%.</>
+          ? <>all {lift.sets} sets done and {lift.repMax} reps on the last set &#8594; +{lift.inc} lb next time. three sessions stuck at one weight, no extra reps &#8594; &#8722;10%.</>
           : <>no automatic increase. weight carries over from last time.</>}
         {' '}{perHandOf(lift) ? <>dumbbells: logged per hand; increases round up to the next dumbbell on the rack ({dbStep()} lb apart).</>
           : barOf(lift) != null ? <>plates per side are worked out on a {barOf(lift)} lb bar.</> : <>no bar, so no plate math (bar &#8212; for dumbbells, cables, machines).</>}
@@ -150,11 +148,11 @@ function PlatesOnHand() {
 function CloudSync() {
   const st = useStore();
   const [code, setCode] = useState('');
-  const [bad, setBad] = useState(false);
-  const link = async (c?: string) => {
-    setBad(false);
-    const ok = await st.linkCloud(c);
-    if (!ok) setBad(true);
+  const [res, setRes] = useState<LinkResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const link = async (c?: string, create = false) => {
+    setRes(null); setBusy(true);
+    try { setRes(await st.linkCloud(c, create)); } finally { setBusy(false); }
   };
   const statusText = { off: 'off', syncing: 'syncing…', synced: 'synced', offline: 'offline — will retry on the next change' }[st.cloudStatus];
   return (
@@ -180,12 +178,17 @@ function CloudSync() {
           </p>
           <label className="ed-field" style={{ marginTop: 8 }}>
             <span className="mono9">have a code already?</span>
-            <input value={code} placeholder="myologia-…" onChange={(e) => setCode(e.target.value)} autoCapitalize="none" autoCorrect="off" />
+            <input value={code} placeholder="myologia-…" onChange={(e) => { setCode(e.target.value); setRes(null); }} autoCapitalize="none" autoCorrect="off" />
           </label>
-          {bad && <p className="mono10" style={{ color: '#B33' }}>that code doesn&#8217;t parse — 6–64 letters, numbers and dashes.</p>}
+          <div role="status">
+            {res === 'bad' && <p className="mono10" style={{ color: '#B33' }}>that code doesn&#8217;t parse — 6–64 letters, numbers and dashes.</p>}
+            {res === 'offline' && <p className="mono10" style={{ color: '#B33' }}>couldn&#8217;t reach the cloud to look that code up. nothing linked; try again in a bit.</p>}
+            {res === 'missing' && <p className="mono10" style={{ color: '#B33' }}>nothing is saved under that code. check it for typos.</p>}
+          </div>
           <div className="ed-foot" style={{ marginTop: 8 }}>
-            <button type="button" className="mtog" onClick={() => void link(code || undefined)} disabled={!code.trim()}>link this code</button>
-            <button type="button" className="mtog" onClick={() => void link()}>start syncing (new code)</button>
+            <button type="button" className="mtog" onClick={() => void link(code)} disabled={busy || !code.trim()}>{busy ? 'looking…' : 'link this code'}</button>
+            {res === 'missing' && <button type="button" className="mtog" onClick={() => void link(code, true)} disabled={busy}>start a new log under it</button>}
+            <button type="button" className="mtog" onClick={() => void link()} disabled={busy}>start syncing (new code)</button>
           </div>
         </>
       )}

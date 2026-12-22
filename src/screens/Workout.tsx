@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { C, DAY_COLOR, MUSCLES, PLATES, DISC_COLOR, barOf, perHandOf, snap, stepOf, kindOf, loadFor, platesOnHand, palFor, plateOfLift, posFor, repsOf, schemeOf, type Entry } from '../data';
 import { DOW, coreSetsDone, ddmm, fromIso, hasCore, hasWork, nextAfter, setsDoneIn, useStore, weekStart } from '../store';
-import { AbMeter, Callout, Chip, LetterTile, Nav, PlateLayers, openHint, transitionHint, useSize } from '../ui';
+import { AbMeter, Callout, Chip, LetterTile, Nav, NumInput, PlateLayers, openHint, transitionHint, useSize } from '../ui';
 import type { Tint } from '../ui';
 
 export default function Workout() {
@@ -39,7 +39,7 @@ export default function Workout() {
 
   const cycleDay = () => {
     const k = st.days.findIndex((d) => d.id === day.id);
-    st.saveSession({ ...session, dayId: st.days[(k + 1) % st.days.length].id });
+    st.saveSession({ ...session, dayId: st.days[(k + 1) % st.days.length].id, at: Date.now() });
   };
 
   if (!all.length) {
@@ -86,9 +86,11 @@ export default function Workout() {
   const allDone = setsDone.every(Boolean);
   const reps = entry.reps ?? L.repMax;
 
-  const write = (e: Entry) => st.saveSession(isCore
-    ? { ...session, core: { ...session.core, [L.id]: e } }
-    : { ...session, entries: { ...session.entries, [L.id]: e } });
+  const write = (entry: Entry) => {
+    const e = { ...entry, at: Date.now() };
+    const s = { ...session, at: session.at ?? e.at }; // the first thing logged settles which day it is
+    st.saveSession(isCore ? { ...s, core: { ...s.core, [L.id]: e } } : { ...s, entries: { ...s.entries, [L.id]: e } });
+  };
   const setWeight = (w: number | null) => write({ ...entry, setsDone, weight: w == null ? null : Math.max(0, w) });
   const setReps = (r: number) => write({ ...entry, setsDone, reps: Math.max(0, Math.min(99, r)) });
   const toggle = (s: number) => {
@@ -115,7 +117,7 @@ export default function Workout() {
   const worked = hasWork(session);
   const advance = () => {
     if (!closes) return setI(idx + 1);
-    if (worked && !session.sealed) { st.saveSession({ ...session, sealed: true }); transitionHint.sealed = true; }
+    if (worked && !session.sealed) { st.saveSession({ ...session, sealed: true, at: Date.now() }); transitionHint.sealed = true; }
     location.hash = '#/week';
   };
   const goLabel = !closes ? `Next: ${all[idx + 1].name}`
@@ -202,15 +204,8 @@ export default function Workout() {
           <div role="group" aria-label="Weight" className="stepper">
             <button type="button" aria-label="Less weight" onClick={() => w != null && setWeight(snap(w, step, 'up') - step)}>&#8722;</button>
             <label style={{ background: col }}>
-              <input inputMode="decimal" aria-label="Weight in pounds" placeholder={sug.weight != null ? String(sug.weight) : '\u2014'}
-                value={entry.weight ?? ''}
-                onFocus={(e) => e.currentTarget.select()}
-                onChange={(e) => {
-                  const v = e.target.value.trim();
-                  if (v === '') return setWeight(null);
-                  const n = Number(v);
-                  if (Number.isFinite(n)) setWeight(n);
-                }} />
+              <NumInput key={L.id} aria-label="Weight in pounds" placeholder={sug.weight != null ? String(sug.weight) : '\u2014'}
+                value={entry.weight} nullable onChange={setWeight} />
               <span className="mono11">{each ? 'lb ea' : 'lb'}</span>
             </label>
             <button type="button" aria-label="More weight" onClick={() => setWeight(w == null ? (each ? 20 : 45) : snap(w, step, 'down') + step)}>+</button>

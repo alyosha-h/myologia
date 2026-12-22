@@ -2,6 +2,7 @@
 const NAME = 'myologia';
 const VER = 1;
 export type StoreName = 'lifts' | 'days' | 'sessions' | 'meta';
+export type Stores = (name: StoreName) => IDBObjectStore;
 
 let dbp: Promise<IDBDatabase> | null = null;
 
@@ -25,37 +26,34 @@ function open(): Promise<IDBDatabase> {
 const done = (t: IDBTransaction) =>
   new Promise<void>((res, rej) => { t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
 
-export async function getAll<T>(store: StoreName): Promise<T[]> {
+export const req = <T>(r: IDBRequest<T>) =>
+  new Promise<T>((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+
+/**
+ * one transaction over several stores: all of it lands or none of it does, and nothing else writes in between.
+ * inside `fn`, only await requests on these stores (via `req`), or the transaction closes early
+ */
+export async function tx<T>(names: StoreName[], mode: IDBTransactionMode, fn: (s: Stores) => T | Promise<T>): Promise<T> {
   const db = await open();
-  return new Promise((res, rej) => {
-    const r = db.transaction(store).objectStore(store).getAll();
-    r.onsuccess = () => res(r.result as T[]);
-    r.onerror = () => rej(r.error);
-  });
+  const t = db.transaction(names, mode);
+  const fin = done(t);
+  try {
+    const out = await fn((n) => t.objectStore(n));
+    await fin;
+    return out;
+  } catch (e) {
+    fin.catch(() => {});
+    try { t.abort(); } catch { /* already over */ }
+    throw e;
+  }
 }
 
-export async function putMany(store: StoreName, vals: unknown[]): Promise<void> {
-  const db = await open();
-  const t = db.transaction(store, 'readwrite');
-  const s = t.objectStore(store);
-  for (const v of vals) s.put(v);
-  return done(t);
-}
+export const getAll = <T>(store: StoreName): Promise<T[]> => tx([store], 'readonly', (s) => req(s(store).getAll() as IDBRequest<T[]>));
+
+export const get = <T>(store: StoreName, key: string): Promise<T | undefined> =>
+  tx([store], 'readonly', (s) => req(s(store).get(key) as IDBRequest<T | undefined>));
+
+export const putMany = (store: StoreName, vals: unknown[]): Promise<void> =>
+  tx([store], 'readwrite', (s) => { for (const v of vals) s(store).put(v); });
 
 export const put = (store: StoreName, val: unknown) => putMany(store, [val]);
-
-export async function clear(store: StoreName): Promise<void> {
-  const db = await open();
-  const t = db.transaction(store, 'readwrite');
-  t.objectStore(store).clear();
-  return done(t);
-}
-
-export async function get<T>(store: StoreName, key: string): Promise<T | undefined> {
-  const db = await open();
-  return new Promise((res, rej) => {
-    const r = db.transaction(store).objectStore(store).get(key);
-    r.onsuccess = () => res(r.result as T | undefined);
-    r.onerror = () => rej(r.error);
-  });
-}

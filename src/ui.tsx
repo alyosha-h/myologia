@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode } from 'react';
 import { anchorIn, asset, C, MUSCLES, PLATES, type PlateId } from './data';
 
 export function Chip({ bg = C.white, fg = C.ink, cls = '', children, style }: {
@@ -17,6 +17,32 @@ export function Rail({ n, size = 14, step = 0.12, cls = 'px', style }: {
         <span key={i} className={cls} style={{ width: size, height: size, fontSize: size - 3, animationDelay: `${(i * step).toFixed(2)}s` }}>+</span>
       ))}
     </div>
+  );
+}
+
+/**
+ * a typed number. what you've typed stays as typed ("162.") until you leave the field; the number it makes so far is
+ * passed on at each key. a comma is a point. blank is null when `nullable`, otherwise it waits for a digit
+ */
+export function NumInput({ value, onChange, min = 0, max = Infinity, nullable = false, onBlur, ...rest }: {
+  value: number | null; onChange: (v: number | null) => void; min?: number; max?: number; nullable?: boolean;
+} & Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'min' | 'max'>) {
+  const [draft, setDraft] = useState<{ text: string; v: number | null } | null>(null);
+  // a draft stands only for the number it made: once something else changes the value (the steppers), show that
+  const text = draft && draft.v === value ? draft.text : value ?? '';
+  return (
+    <input {...rest} inputMode="decimal" value={text}
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={(e) => { setDraft(null); onBlur?.(e); }}
+      onChange={(e) => {
+        const t = e.target.value.trim().replace(',', '.');
+        if (!/^\d*\.?\d*$/.test(t)) return;
+        const v = t === '' && nullable ? null
+          : t === '' || t === '.' ? value
+          : Math.max(min, Math.min(max, Math.round(Number(t) * 100) / 100));
+        setDraft({ text: t, v });
+        if (v !== value) onChange(v);
+      }} />
   );
 }
 

@@ -191,7 +191,7 @@ export default function History() {
       </ol>
       {lastW && l.inc > 0 && (
         <p className="mono10" style={{ margin: '12px 0 0', lineHeight: 1.5, color: '#4A3A60' }}>
-          the rule: all {l.sets} sets, and {l.repMax} on the last, earns +{fmt(l.inc)}. three missed sessions at one weight back off 10%.
+          the rule: all {l.sets} sets, and {l.repMax} on the last, earns +{fmt(l.inc)}. three sessions stuck at one weight, no extra reps, back off 10%.
         </p>
       )}
 
