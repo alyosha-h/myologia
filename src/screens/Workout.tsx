@@ -1,31 +1,46 @@
 import { useEffect, useRef, useState } from 'react';
-import { C, DAY_COLOR, MUSCLES, PLATES, DISC_COLOR, barOf, perHandOf, snap, stepOf, kindOf, loadFor, platesOnHand, palFor, plateOfLift, posFor, repsOf, schemeOf, type Entry } from '../data';
-import { DOW, coreSetsDone, ddmm, fromIso, hasCore, hasWork, nextAfter, setsDoneIn, useStore, weekStart } from '../store';
+import { C, DAY_COLOR, MUSCLES, PLATES, DISC_COLOR, barOf, perHandOf, snap, stepOf, kindOf, loadFor, platesOnHand, palFor, plateOfLift, posFor, repsOf, schemeOf, type Entry, type Lift } from '../data';
+import { DOW, coreSetsDone, ddmm, fromIso, hasCore, hasWork, nextAfter, pastDate, repsIn, setsAsked, setsDoneIn, useStore, weekStart } from '../store';
 import { AbMeter, Callout, Chip, LetterTile, Nav, NumInput, PlateLayers, openHint, transitionHint, useSize } from '../ui';
 import type { Tint } from '../ui';
 
-export default function Workout() {
+const logged = (es: Record<string, Entry> | undefined) =>
+  Object.keys(es ?? {}).filter((id) => es![id].weight != null || es![id].setsDone.some(Boolean));
+
+/** today's workout, or with a date in the path (plate/2026-12-15, plate/2026-12-15/deadlift) an earlier day's, to fix or fill in */
+export default function Workout({ path }: { path: string[] }) {
   const st = useStore();
-  const { today, lifts } = st;
-  const session = st.sessionFor(today);
+  const { lifts } = st;
+  const past = pastDate(path[1], st.today);
+  const date = past ?? st.today;
+  const session = st.sessionFor(date);
   const day = st.dayById(session.dayId);
-  const dayLifts = day.lifts.map((id) => lifts[id]).filter(Boolean);
+  // the programme may have moved on since a past day: whatever was logged on it shows too, or it couldn't be fixed.
+  // what was there on opening stays, so a lift doesn't vanish as you blank it
+  const [had] = useState(() => ({ day: logged(session.entries), core: logged(session.core) }));
+  const listed = (now: string[], es: Record<string, Entry> | undefined, before: string[]) =>
+    [...new Set(past ? [...now, ...before, ...logged(es)] : now)].map((id) => lifts[id]).filter(Boolean);
+  const dayLifts = listed(day.lifts, session.entries, had.day);
   // ab work rides after the day's lifts on every plate, rest days included
-  const coreLifts = st.core.lifts.map((id) => lifts[id]).filter(Boolean);
+  const coreLifts = listed(st.core.lifts, session.core, had.core);
   const all = [...dayLifts, ...coreLifts];
   const nRot = dayLifts.length;
-  const abWeek = st.coreWeek(weekStart(fromIso(today)));
-  const abDue = coreLifts.length > 0 && !hasCore(session) && abWeek < st.core.perWeek;
+  const abWeek = st.coreWeek(weekStart(fromIso(date)));
+  const abDue = !past && coreLifts.length > 0 && !hasCore(session) && abWeek < st.core.perWeek;
 
   // start on the first lift that isn't finished; the ab work if asked for, or if it's all that's left and still owed
   const firstOpen = (abs: boolean) => {
+    if (past) return 0;
     const k = coreLifts.findIndex((l) => coreSetsDone(session, l.id) < l.sets);
     if (abs && coreLifts.length) return nRot + Math.max(k, 0);
     const j = dayLifts.findIndex((l) => setsDoneIn(session, l.id) < l.sets);
     if (j >= 0) return j;
     return abDue ? nRot + Math.max(k, 0) : 0;
   };
-  const [i, setI] = useState(() => firstOpen(openHint.abs));
+  const [i, setI] = useState(() => {
+    const k = path[2] ? all.findIndex((l) => l.id === decodeURIComponent(path[2])) : -1;
+    return k >= 0 ? k : firstOpen(openHint.abs);
+  });
   const [last, setLast] = useState<string | null>(null);
   useEffect(() => { openHint.abs = false; }, []);
   const shownDay = useRef(day.id);
@@ -42,6 +57,23 @@ export default function Workout() {
     st.saveSession({ ...session, dayId: st.days[(k + 1) % st.days.length].id, at: Date.now() });
   };
 
+  /** out of a past day, back to wherever it was opened from */
+  const leave = () => { if (history.length > 1) history.back(); else location.hash = `#/week/${date}`; };
+  const clearDay = () => {
+    if (!confirm(`Clear everything logged on ${DOW[fromIso(date).getDay()]} ${ddmm(fromIso(date))}? It goes back to a rest day.`)) return;
+    const at = Date.now();
+    const blank = (es: Record<string, Entry>) => Object.fromEntries(Object.entries(es)
+      .map(([id, e]): [string, Entry] => [id, { weight: null, setsDone: e.setsDone.map(() => false), reps: null, at }]));
+    st.saveSession({ ...session, entries: blank(session.entries), ...(session.core ? { core: blank(session.core) } : {}), sealed: false, at });
+  };
+  const pastBar = past && (
+    <div className="w-past">
+      <span className="mono10"><b>Past day</b> {DOW[fromIso(date).getDay()]} {ddmm(fromIso(date))}.{date.slice(0, 4)}</span>
+      <button type="button" onClick={clearDay} disabled={!session.sealed && !logged(session.entries).length && !logged(session.core).length}>clear day</button>
+      <button type="button" onClick={leave}>done</button>
+    </div>
+  );
+
   if (!all.length) {
     return (
       <div className="screen-plate">
@@ -52,11 +84,12 @@ export default function Workout() {
             <Chip bg={C.coral}>{day.name} &#8635;</Chip>
           </button>
         </header>
+        {pastBar}
         <div style={{ flexGrow: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 12 }}>
           <p style={{ margin: 0, fontSize: 18 }}>No lifts on this day yet.</p>
           <a href="#/edit" className="mtog" style={{ alignSelf: 'flex-start', color: C.ink, background: C.chart, textDecoration: 'none' }}>edit lifts &#8594;</a>
         </div>
-        <Nav current="plate" h={44} />
+        <Nav current={past ? 'lift' : 'plate'} h={44} />
       </div>
     );
   }
@@ -79,20 +112,30 @@ export default function Workout() {
   L.hit.forEach((k, j) => { if (MUSCLES[k].plate === plate) tints[k] = { color: col, op: j === 0 ? 1 : 0.45 }; });
   const chips = L.hit.filter((k) => MUSCLES[k].plate === plate);
 
+  /** today a lift has the sets the programme says; a past day keeps the number it was logged with */
+  const setsOf = (l: Lift, core: boolean) => (past ? setsAsked(l, (core ? session.core : session.entries)?.[l.id]) : l.sets);
   const bucket = (isCore ? session.core : session.entries) ?? {};
-  const entry: Entry = bucket[L.id] ?? { weight: null, setsDone: Array(L.sets).fill(false) };
-  const setsDone = Array.from({ length: L.sets }, (_, s) => !!entry.setsDone[s]);
-  const sug = st.suggest(L.id, today);
+  const entry: Entry = bucket[L.id] ?? { weight: null, setsDone: [], reps: null };
+  const setsDone = Array.from({ length: setsOf(L, isCore) }, (_, s) => !!entry.setsDone[s]);
+  const sug = st.suggest(L.id, date);
   const allDone = setsDone.every(Boolean);
-  const reps = entry.reps ?? L.repMax;
+  const reps = repsIn(L, entry);
 
   const write = (entry: Entry) => {
-    const e = { ...entry, at: Date.now() };
-    const s = { ...session, at: session.at ?? e.at }; // the first thing logged settles which day it is
+    const now = Date.now();
+    const e = { ...entry, at: now };
+    if (e.reps === undefined && !allDone) e.reps = null; // begun on a build that filled the reps in: ask instead
+    // the first thing logged settles which day it is
+    const s = { ...session, at: session.at ?? now, ...(past ? {} : { live: now }) };
     st.saveSession(isCore ? { ...s, core: { ...s.core, [L.id]: e } } : { ...s, entries: { ...s.entries, [L.id]: e } });
   };
   const setWeight = (w: number | null) => write({ ...entry, setsDone, weight: w == null ? null : Math.max(0, w) });
-  const setReps = (r: number) => write({ ...entry, setsDone, reps: Math.max(0, Math.min(99, r)) });
+  const setReps = (r: number | null) => write({ ...entry, setsDone, reps: r == null ? null : Math.max(0, Math.min(99, Math.round(r))) });
+  /** where − and + start from when no reps are noted: last time's at this weight, or the bottom of the range */
+  const guess = () => {
+    const prev = st.history(L.id).filter((h) => h.date < date).pop();
+    return (prev && prev.e.weight === entry.weight ? repsIn(L, prev.e) : null) ?? L.repMin;
+  };
   const toggle = (s: number) => {
     const nd = setsDone.slice(); nd[s] = !nd[s];
     // first set ticked with no weight entered: take the suggested weight
@@ -105,9 +148,9 @@ export default function Workout() {
   let got = 0, total = 0, abGot = 0, abTotal = 0;
   const tabs = all.map((x, j) => {
     const core = j >= nRot;
-    const n = core ? coreSetsDone(session, x.id) : setsDoneIn(session, x.id);
-    if (core) { abGot += Math.min(n, x.sets); abTotal += x.sets; } else { got += Math.min(n, x.sets); total += x.sets; }
-    return { x, j, n, core, cur: j === idx, full: n >= x.sets, c: pal[j % pal.length] };
+    const n = core ? coreSetsDone(session, x.id) : setsDoneIn(session, x.id), of = setsOf(x, core);
+    if (core) { abGot += Math.min(n, of); abTotal += of; } else { got += Math.min(n, of); total += of; }
+    return { x, j, n, of, core, cur: j === idx, full: n >= of, c: pal[j % pal.length] };
   });
 
   // the day's last lift hands on to the ab work while the week still owes it; the last ab lift closes the plate.
@@ -117,12 +160,13 @@ export default function Workout() {
   const worked = hasWork(session);
   const advance = () => {
     if (!closes) return setI(idx + 1);
-    if (worked && !session.sealed) { st.saveSession({ ...session, sealed: true, at: Date.now() }); transitionHint.sealed = true; }
+    if (past) return leave();
+    if (worked && !session.sealed) { st.saveSession({ ...session, sealed: true, at: Date.now(), live: Date.now() }); transitionHint.sealed = true; }
     location.hash = '#/week';
   };
   const goLabel = !closes ? `Next: ${all[idx + 1].name}`
-    : session.sealed ? 'Plate sealed' : worked || !isCore ? 'Seal the plate' : 'Note the abdomen';
-  const d = fromIso(today);
+    : past ? 'Done' : session.sealed ? 'Plate sealed' : worked || !isCore ? 'Seal the plate' : 'Note the abdomen';
+  const d = fromIso(date);
   const w = entry.weight ?? sug.weight;
   const next = w != null ? nextAfter(L, w, { setsDone, reps }) : null;
   const hint = sug.why === 'up' ? `\u2191 +${(sug.weight ?? 0) - (sug.from ?? 0)}, was ${sug.from}` : sug.why === 'deload' ? `deload, was ${sug.from}`
@@ -151,6 +195,7 @@ export default function Workout() {
           <Chip bg={C.ink} fg={C.lime}>{day.name} &#8635;</Chip>
         </button>
       </header>
+      {pastBar}
 
       <figure ref={figRef} className="w-fig" style={{ background: field }}>
         <div key={plate} className="iris layer">
@@ -166,21 +211,21 @@ export default function Workout() {
       </figure>
 
       <div aria-hidden="true" className="w-meter">
-        {tabs.filter((t) => !t.core).flatMap((t) => Array.from({ length: t.x.sets }, (_, s) => (
+        {tabs.filter((t) => !t.core).flatMap((t) => Array.from({ length: t.of }, (_, s) => (
           <i key={`${t.x.id}-${s}`} style={{ background: session.entries[t.x.id]?.setsDone[s] ? t.c : 'transparent' }} />
         )))}
       </div>
 
-      <ol aria-label="Lifts today" className="w-tabs">
+      <ol aria-label={past ? 'Lifts that day' : 'Lifts today'} className="w-tabs">
         {tabs.flatMap((t) => [
           ...(t.j === nRot && nRot > 0 ? [<li key="gap" aria-hidden="true" className="w-tab-gap" />] : []),
           <li key={t.x.id}>
             <button type="button" onClick={() => setI(t.j)}
-              aria-label={`${t.core ? 'Ab work: ' : ''}${t.x.name}, ${t.n} of ${t.x.sets} sets${t.cur ? ', current' : ''}`}
+              aria-label={`${t.core ? 'Ab work: ' : ''}${t.x.name}, ${t.n} of ${t.of} sets${t.cur ? ', current' : ''}`}
               aria-current={t.cur ? 'step' : undefined}
               style={{ border: t.cur ? `2px solid ${C.ink}` : `1px ${t.core ? 'dotted' : 'dashed'} ${C.ink}`, background: t.full ? t.c : t.cur ? C.white : 'transparent' }}>
               <span className="w-tab-l">{t.core ? abLabel(t.j - nRot) : String.fromCharCode(65 + t.j)}</span>
-              <span className="w-tab-p">{Math.min(t.n, t.x.sets)}/{t.x.sets}</span>
+              <span className="w-tab-p">{Math.min(t.n, t.of)}/{t.of}</span>
             </button>
           </li>,
         ])}
@@ -213,16 +258,17 @@ export default function Workout() {
           <span style={{ flexGrow: 1 }} />
           {allDone ? (
             <div className="w-reps">
-              <span className="mono9">last set reps{next != null && w != null && next > w ? <> &#183; <b>next {next}</b></> : next != null ? <> &#183; next {next}</> : null}</span>
+              <span className="mono9">{reps == null ? <b className="ask">last set, how many?</b> : 'last set reps'}{reps == null ? null : next != null && w != null && next > w ? <> &#183; <b>next {next}</b></> : next != null ? <> &#183; next {next}</> : null}</span>
               <div role="group" aria-label="Reps on the last set" className="stepper sm">
-                <button type="button" aria-label="Fewer reps" onClick={() => setReps(reps - 1)}>&#8722;</button>
-                <label><span className="w-reps-n" aria-live="polite">{reps}</span></label>
-                <button type="button" aria-label="More reps" onClick={() => setReps(reps + 1)}>+</button>
+                <button type="button" aria-label="Fewer reps" onClick={() => setReps(reps == null ? guess() : reps - 1)}>&#8722;</button>
+                <label><NumInput key={L.id} inputMode="numeric" aria-label="Reps on the last set" placeholder="&#8212;"
+                  value={reps} nullable={L.repMin !== L.repMax} max={99} onChange={setReps} /></label>
+                <button type="button" aria-label="More reps" onClick={() => setReps(reps == null ? guess() : reps + 1)}>+</button>
               </div>
             </div>
           ) : (
             <span className="mono11" style={{ textAlign: 'right', lineHeight: 1.4 }}>
-              {L.sets} sets &#183; {repsOf(L)} reps{L.amrap ? ' \u00b7 amrap' : ''}
+              {setsDone.length} {setsDone.length === 1 ? 'set' : 'sets'} &#183; {repsOf(L)} reps{L.amrap ? ' \u00b7 amrap' : ''}
               <br /><span style={{ background: sug.why === 'up' ? C.chart : sug.why === 'deload' ? C.coral : C.white, padding: '1px 4px' }}>{hint}</span>
             </span>
           )}
@@ -276,7 +322,7 @@ export default function Workout() {
         </button>
       </div>
 
-      <Nav current="plate" h={44} />
+      <Nav current={past ? 'lift' : 'plate'} h={44} />
     </div>
   );
 }

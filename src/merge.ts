@@ -51,11 +51,9 @@ function mergeEntries(dev: Record<string, Entry>, cloud: Record<string, Entry>):
 }
 
 function mergeSession(d: Session, c: Session): Session {
-  const out: Session = {
-    ...(atOf(d) > atOf(c) ? d : c),
-    entries: mergeEntries(d.entries, c.entries),
-    sealed: d.sealed || c.sealed,
-  };
+  const out: Session = { ...(atOf(d) > atOf(c) ? d : c), entries: mergeEntries(d.entries, c.entries) };
+  if (atOf(d) === atOf(c)) out.sealed = d.sealed || c.sealed;
+  if (d.live || c.live) out.live = Math.max(d.live ?? 0, c.live ?? 0);
   if (d.core || c.core) out.core = mergeEntries(d.core ?? {}, c.core ?? {});
   return out;
 }

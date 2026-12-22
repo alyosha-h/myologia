@@ -31,7 +31,7 @@ export function NumInput({ value, onChange, min = 0, max = Infinity, nullable = 
   // a draft stands only for the number it made: once something else changes the value (the steppers), show that
   const text = draft && draft.v === value ? draft.text : value ?? '';
   return (
-    <input {...rest} inputMode="decimal" value={text}
+    <input inputMode="decimal" {...rest} value={text}
       onFocus={(e) => e.currentTarget.select()}
       onBlur={(e) => { setDraft(null); onBlur?.(e); }}
       onChange={(e) => {
